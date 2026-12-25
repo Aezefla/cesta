@@ -41,12 +41,12 @@ function guess(name) {
 }
 
 // ---- Datos ----
-const blank = () => ({ v: 1, tickets: [], list: [], alias: {}, budget: 0 });
-let S = blank(), real = null, tab = 'lista', per = today().slice(0, 7), mode = 'mes', catSel = '', q = '', ready = false, cache = null, D = null;
+const blank = () => ({ v: 1, tickets: [], list: [], alias: {}, budget: 0, tpl: [] });
+let S = blank(), real = null, tab = 'lista', per = today().slice(0, 7), mode = 'mes', catSel = '', q = '', ready = false, cache = null, D = null, shop = false, info = {}, memo = new Map(), priceMemo = new Map();
 const checkState = o => { if (!o || !Array.isArray(o.tickets) || !Array.isArray(o.list)) throw new Error('formato'); return { ...blank(), ...o }; };
 let saving = Promise.resolve(), saveT;
-function save() {
-  cache = null; if (real) return;
+function save(only) {   // only: solo ha cambiado la lista, los cálculos de los tickets siguen valiendo
+  if (!only) cache = null; if (real) return;
   clearTimeout(saveT); saveT = setTimeout(flush, 150);
 }
 function flush() {
@@ -58,25 +58,47 @@ function flush() {
 addEventListener('pagehide', flush); document.addEventListener('visibilitychange', () => document.hidden && flush());
 
 function products() {
-  if (cache) return cache; const m = new Map();
+  if (cache) return cache; const m = new Map(); memo.clear(); priceMemo.clear();
   for (const t of [...S.tickets].sort((a, b) => a.date.localeCompare(b.date))) for (const i of t.items) {
     if (i.total <= 0) continue; const k = norm(i.name); if (!k) continue;
     const p = m.get(k) || { key: k, name: i.name, buys: [] }; p.name = i.name; p.cat = i.cat;
     p.buys.push({ date: t.date, store: t.store, qty: i.qty || 1, unit: i.unit, total: i.total, price: i.total / (i.qty || 1), id: t.id }); m.set(k, p);
   }
+  for (const p of m.values()) p.t = toks(p.name);
   return cache = m;
 }
 function match(name) {
-  const exact = products().get(norm(name)); if (exact) return exact;
+  const ps = products(), k = norm(name); if (ps.has(k)) return ps.get(k);
+  if (!memo.has(k)) memo.set(k, search(name)); return memo.get(k);
+}
+function search(name) {
   const w = toks(name); if (!w.length) return null; let best = null;
-  for (const p of products().values()) { const t = toks(p.name); if (w.every(x => t.includes(x)) && (!best || p.buys.length > best.buys.length)) best = p; }
+  for (const p of products().values()) { if (w.every(x => p.t.includes(x)) && (!best || p.buys.length > best.buys.length)) best = p; }
   return best;
 }
-const lastPrices = p => { const m = new Map(); for (const b of p.buys) if (gap(b.date, today()) <= 240) m.set(b.store, b); return [...m].map(([store, b]) => ({ store, ...b })).sort((a, b) => a.price - b.price); };
+const lastPrices = p => { if (priceMemo.has(p.key)) return priceMemo.get(p.key); const m = new Map(); for (const b of p.buys) if (gap(b.date, today()) <= 240) m.set(b.store, b); const v = [...m].map(([store, b]) => ({ ...b, store })).sort((a, b) => a.price - b.price); priceMemo.set(p.key, v); return v; };
 function estimate(l) {
   const p = match(l.name); if (!p) return null; const last = p.buys[p.buys.length - 1], c = lastPrices(p);
   const cost = last.unit === l.unit ? last.price * l.qty : p.buys.reduce((s, b) => s + b.total, 0) / p.buys.length;
   return { cost, best: c.length > 1 && c[0].unit === c[1].unit && c[c.length - 1].price > c[0].price * 1.02 ? c[0].store : '' };
+}
+// Lo que costaría la lista en cada tienda, contando solo lo que has comprado en todas ellas
+function whereCheaper() {
+  const L = S.list.filter(l => !l.done).map(l => { const p = match(l.name); return p && { l, c: lastPrices(p).filter(x => x.unit === l.unit) }; }).filter(x => x && x.c.length);
+  if (L.length < 3) return null; const st = new Map(); for (const x of L) for (const c of x.c) st.set(c.store, (st.get(c.store) || 0) + 1);
+  const ok = [...st].filter(x => x[1] >= L.length * .6).map(x => x[0]); if (ok.length < 2) return null;
+  const com = L.filter(x => ok.every(s => x.c.some(c => c.store === s))); if (com.length < 3) return null;
+  return { n: com.length, rows: ok.map(s => [s, com.reduce((a, x) => a + x.c.find(c => c.store === s).price * x.l.qty, 0)]).sort((a, b) => a[1] - b[1]) };
+}
+// Cuánto han subido los mismos productos en la misma tienda
+function basketRise() {
+  const now = today(); let w = 0, a = 0, days = 0, n = 0;
+  for (const p of products().values()) {
+    const l = p.buys[p.buys.length - 1]; if (gap(l.date, now) > 60) continue;
+    const b = p.buys.find(x => x.store === l.store && x.unit === l.unit && gap(x.date, l.date) >= 90 && gap(x.date, l.date) <= 400); if (!b) continue;
+    w += l.total; a += l.total * (l.price / b.price - 1); days += gap(b.date, l.date) * l.total; n++;
+  }
+  return n >= 5 ? { pct: a / w * 100, months: Math.round(days / w / 30), n } : null;
 }
 function missing() {
   const out = [];
@@ -90,21 +112,26 @@ function missing() {
 
 // ---- Avisos ----
 let undoFn, toastT;
-function toast(msg, undo) { undoFn = undo; $('#toast').innerHTML = `<span>${esc(msg)}</span>${undo ? '<button class="lk" data-a="undo">Deshacer</button>' : ''}`; $('#toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('#toast').classList.remove('on'), undo ? 6000 : 3500); }
-function mutate(msg, fn) { const old = JSON.stringify(S), was = real; fn(); save(); draw(); toast(msg, () => { if (was !== real) return; S = JSON.parse(old); save(); draw(); }); }
+function toast(msg, undo) { undoFn = undo; $('#toast').innerHTML = `<span>${esc(msg)}</span>${undo ? '<button class="lk" data-a="undo">Deshacer</button>' : ''}`; const o = $('#toast'); o.hidePopover(); o.showPopover(); clearTimeout(toastT); toastT = setTimeout(() => $('#toast').hidePopover(), undo ? 6000 : 3500); }
+function mutate(msg, fn, only) { const old = JSON.stringify(S), was = real; fn(); save(only); draw(); toast(msg, () => { if (was !== real) return; S = JSON.parse(old); save(); draw(); }); }
 
 // ---- Pantallas ----
-const I = { lista: '<path d="M4 8h18l-2 14H6zM9 8l3-6M17 8l-3-6"/>', tickets: '<path d="M6 2h14v22l-3.5-2-3.5 2-3.5-2L6 24zM10 8h6M10 13h6"/>', gasto: '<path d="M4 23V13h5v10zM11 23V4h5v19zM18 23V9h5v14z"/>' };
-const demoBar = () => real ? '<div class="demo"><span>Datos de ejemplo</span><button class="lk" data-a="demoOff">Salir</button></div>' : '';
+const I = { lista: '<path d="M4 8h18l-2 14H6zM9 8l3-6M17 8l-3-6"/>', tickets: '<path d="M6 2h14v22l-3.5-2-3.5 2-3.5-2L6 24zM10 8h6M10 13h6"/>', gasto: '<path d="M4 23V13h5v10zM11 23V4h5v19zM18 23V9h5v14z"/>', mas: '<path d="M4 6h18M4 13h18M4 20h18"/>' };
+const CAM = '<path d="M3 8V3h5M18 3h5v5M23 18v5h-5M8 23H3v-5M7 13h12"/>';
+const soon = () => info.expires && gap(today(), info.expires) <= 2;
+const demoBar = () => (soon() && !real ? `<button class="demo" data-a="tab" data-v="mas"><span>La app caduca ${gap(today(), info.expires) <= 0 ? 'hoy' : 'el ' + fd(info.expires, { weekday: 'long' })}</span><span class="lk">Ver qué hacer</span></button>` : '') + (real ? '<div class="demo"><span>Datos de ejemplo</span><button class="lk" data-a="demoOff">Salir</button></div>' : '');
 const demoBtn = () => real ? '' : '<p><button class="lk" data-a="demo">Verla con datos de ejemplo</button></p>';
-const scanBtns = (c = '') => `<div class="row"><button class="btn g ${c}" data-a="scan"><svg class="ic" viewBox="0 0 26 26"><path d="M3 8V3h5M18 3h5v5M23 18v5h-5M8 23H3v-5M7 13h12"/></svg>Escanear ticket</button><button class="btn o" data-a="pick">Fotos</button></div>`;
+const scanBtns = (c = '') => `<div class="row"><button class="btn g ${c}" data-a="scan"><svg class="ic" viewBox="0 0 26 26">${CAM}</svg>Escanear</button><button class="btn o" data-a="pick">Fotos</button><button class="btn o" data-a="file">PDF</button></div>`;
 
+let listsFor;
 function draw() {
   const act = document.activeElement?.id, val = document.activeElement?.value, mt = $('#main').scrollTop;
-  $('#nav').innerHTML = [['lista', 'Lista'], ['tickets', 'Tickets'], ['gasto', 'Estadísticas']].map(([k, t]) => `<button data-a="tab" data-v="${k}" ${tab === k ? 'aria-current="page"' : ''}><svg viewBox="0 0 26 26">${I[k]}</svg>${t}</button>`).join('');
+  if ($('#nav').dataset.t !== tab) $('#nav').innerHTML = [['lista', 'Lista'], ['tickets', 'Tickets'], ['scan'], ['gasto', 'Gastos'], ['mas', 'Más']].map(([k, t]) => k === 'scan' ? `<button class="cam" data-a="scan" aria-label="Escanear ticket"><i><svg viewBox="0 0 26 26">${CAM}</svg></i></button>` : `<button data-a="tab" data-v="${k}" ${tab === k ? 'aria-current="page"' : ''}><svg viewBox="0 0 26 26">${I[k]}</svg>${t}</button>`).join('');
+  $('#nav').dataset.t = tab;
+  if (listsFor !== products()) { listsFor = products();
   $('#stores').innerHTML = [...new Set(S.tickets.map(t => t.store))].map(s => `<option value="${esc(s)}">`).join('');
-  $('#prods').innerHTML = [...products().values()].map(p => `<option value="${esc(p.name)}">`).join('');
-  $('#main').innerHTML = { lista: vList, tickets: vTickets, gasto: vStats }[tab]();
+  $('#prods').innerHTML = [...products().values()].map(p => `<option value="${esc(p.name)}">`).join(''); }
+  $('#main').innerHTML = { lista: vList, tickets: vTickets, gasto: vStats, mas: vMore }[tab]();
   if (act && $('#main #' + act)) { const e = $('#' + act); e.value = val; e.focus(); }
   $('#main').scrollTop = mt;
 }
@@ -113,15 +140,21 @@ function vList() {
   const todo = S.list.filter(l => !l.done), done = S.list.filter(l => l.done), est = S.list.map(l => [l, estimate(l)]), em = new Map(est);
   const sum = est.reduce((s, [, e]) => s + (e?.cost || 0), 0), unk = est.filter(([, e]) => !e).length;
   const line = l => { const e = em.get(l); return `<div class="li ${l.done ? 'done' : ''}"><button class="ck" data-a="check" data-id="${l.id}" role="checkbox" aria-checked="${!!l.done}" aria-label="${esc(l.name)}"><i></i></button><button class="g" data-a="editL" data-id="${l.id}"><b>${esc(l.name)}</b><span class="s">${[l.qty !== 1 || l.unit !== 'ud' ? dec(l.qty, 3) + ' ' + l.unit : '', l.note, e?.best && 'más barato en ' + e.best].filter(Boolean).map(esc).join(' · ')}</span></button>${e ? `<span class="pr">${eur(e.cost)}</span>` : ''}</div>`; };
-  const sug = missing(), cats = CATS.filter(c => todo.some(l => l.cat === c));
+  const cats = CATS.filter(c => todo.some(l => l.cat === c)), inCart = done.reduce((a, l) => a + (em.get(l)?.cost || 0), 0);
+  const carro = done.length ? `<div class="row sp" style="margin-top:22px"><h2 style="margin:0">En el carro</h2><button class="lk" data-a="clearL">Quitar comprados</button></div>${done.map(line).join('')}` : '';
+  const items = cats.map(c => `<h3 class="cat">${c}</h3>${todo.filter(l => l.cat === c).map(line).join('')}`).join('');
+  if (shop) return `<header class="band stick"><div class="wrap"><div class="row sp"><h1>${sum ? `En el carro, ${done.length} de ${S.list.length}` : 'En el carro'}</h1><button class="btn" data-a="endShop">Terminar</button></div><div class="big">${sum ? eur(inCart) : done.length + ' de ' + S.list.length}</div><div class="bud"><i style="width:${S.list.length ? done.length / S.list.length * 100 : 0}%"></i></div><p>${todo.length ? `${todo.length === 1 ? 'Falta' : 'Faltan'} ${plural(todo.length, 'cosa', 'cosas')}${sum > inCart ? ', unos ' + eur(sum - inCart) + ' más' : ''}` : 'Lo tienes todo'}</p></div></header>${demoBar()}<div class="wrap shop">${items}${carro}<div style="height:30px"></div></div>`;
+  const sug = missing(), usual = sug.length ? [] : [...products().values()].filter(p => p.buys.length > 2 && !S.list.some(l => match(l.name) === p)).sort((a, b) => b.buys.length - a.buys.length).slice(0, 10), wc = whereCheaper();
+  const chips = (t, a) => a.length ? `<h2>${t}</h2><div class="chips">${a.map(p => `<button data-a="addP" data-k="${esc(p.key)}">+ ${esc(p.name)}</button>`).join('')}</div>` : '';
   return `<header class="band"><div class="wrap"><div class="row sp"><h1>Lista de la compra</h1>${S.list.length ? '<button class="lk" data-a="shareL">Enviar</button>' : ''}</div>
   <div class="big">${S.list.length ? (sum ? '≈ ' + eur(sum) : plural(todo.length, 'cosa', 'cosas')) : 'Vacía'}</div>
-  <p>${S.list.length ? (sum ? (unk ? `Según tus últimos tickets; ${unk === 1 ? 'falta' : 'faltan'} ${plural(unk, 'precio', 'precios')}` : 'Según lo que pagaste la última vez') : 'Los precios aparecen cuando escanees tickets') : 'Escribe lo que necesitas, separado por comas'}</p>
+  <p>${S.list.length ? (sum ? (unk ? `Según tus últimos tickets; ${unk === 1 ? 'falta' : 'faltan'} ${plural(unk, 'precio', 'precios')}` : 'Según lo que pagaste la última vez') : 'Los precios aparecen cuando escanees tickets') : 'Escribe o dicta lo que necesitas, separado por comas'}</p>
   <form class="row" id="fadd" style="margin-top:12px"><input id="add" placeholder="2 leche, pan, 1 kg patatas" aria-label="Añadir a la lista" autocomplete="off" enterkeyhint="done" list="prods"><button class="btn">Añadir</button></form></div></header>${demoBar()}
-  <div class="wrap">${sug.length ? `<h2>Te puede faltar</h2><div class="chips">${sug.map(p => `<button data-a="addP" data-k="${esc(p.key)}">${esc(p.name)}</button>`).join('')}</div>` : ''}
-  ${S.list.length ? '' : `<div class="empty"><h2>Nada que comprar</h2><p>Al guardar un ticket, lo que hayas comprado se quita solo de esta lista.</p>${S.tickets.length ? '' : demoBtn()}</div>`}
-  ${cats.map(c => `<h3 class="cat">${c}</h3>${todo.filter(l => l.cat === c).map(line).join('')}`).join('')}
-  ${done.length ? `<div class="row sp" style="margin-top:22px"><h2 style="margin:0">En el carro</h2><button class="lk" data-a="clearL">Quitar comprados</button></div>${done.map(line).join('')}` : ''}<div style="height:30px"></div></div>`;
+  <div class="wrap">${todo.length ? '<button class="btn y w" style="margin-top:16px" data-a="startShop">Empezar a comprar</button>' : ''}${chips('Te puede faltar', sug)}${chips('Lo que sueles comprar', usual)}
+  ${S.list.length ? '' : S.tickets.length ? '<div class="empty"><h2>Nada que comprar</h2><p>Al guardar un ticket, lo que hayas comprado se quita solo de esta lista.</p></div>' : `<h2>Cómo funciona</h2><ol class="how"><li><b>Haz la lista</b>Escribe arriba «leche, pan, 6 huevos». Se ordena por secciones.</li><li><b>Escanea el ticket</b>Al volver, pulsa el botón amarillo de abajo y revisa lo que ha leído.</li><li><b>Mira tus gastos</b>Verás en qué se va el dinero, qué ha subido y dónde es más barato.</li></ol>${demoBtn()}`}
+  ${items}${carro}
+  ${wc ? `<h2>Dónde sale más barata</h2>${wc.rows.map(([s, v], i) => `<div class="li"><span class="g"><b>${esc(s)}</b></span><span class="pr ${i ? '' : 'dn'}">${eur(v)}</span></div>`).join('')}<p class="s" style="margin-top:8px">Contando los ${wc.n} productos de la lista que has comprado en todas.</p>` : ''}
+  ${S.tpl.length || S.list.length ? `<h2>Listas guardadas</h2>${S.tpl.map(t => `<div class="li"><button class="g" data-a="useT" data-id="${t.id}"><b>${esc(t.name)}</b><span class="s">${plural(t.items.length, 'cosa', 'cosas')} · toca para añadirla</span></button><button class="x ck" data-a="delTpl" data-id="${t.id}" aria-label="Borrar ${esc(t.name)}">×</button></div>`).join('')}${S.list.length ? '<button class="lk" data-a="saveTpl">Guardar esta lista para repetirla</button>' : ''}` : ''}<div style="height:30px"></div></div>`;
 }
 
 function vTickets() {
@@ -133,7 +166,15 @@ function vTickets() {
     return h + `<button class="li" data-a="openT" data-id="${t.id}"><span class="g"><b>${esc(t.store)}</b><span class="s">${fd(t.date, { weekday: 'short', day: 'numeric' })} · ${hit.length ? hit.map(i => esc(i.name) + ' ' + eur(i.total)).join(', ') : plural(t.items.length, 'producto', 'productos')}</span></span><span class="pr">${eur(t.total)}</span></button>`; }).join('');
   return `<header class="band"><div class="wrap"><div class="row sp"><h1>Tickets</h1><button class="lk" data-a="manual">Añadir a mano</button></div><div class="big">${eur(sumOf(all.filter(t => t.date.startsWith(m))))}</div><p style="margin-bottom:14px">gastados en ${fd(m + '-01', { month: 'long' })}</p>${scanBtns()}</div></header>${demoBar()}
   <div class="wrap">${all.length ? `<input id="q" type="search" value="${esc(q)}" placeholder="Buscar producto o tienda" aria-label="Buscar" style="margin-top:16px">${rows || '<div class="empty"><p>Ningún ticket coincide con la búsqueda.</p></div>'}` : `<div class="empty"><h2>Aún no hay tickets</h2><p>Estira el ticket sobre una mesa y escanéalo. Si es largo, haz varias páginas de arriba abajo.</p>${demoBtn()}</div>`}
-  <h2>Copia de seguridad</h2><p class="s">Los datos están solo en este dispositivo. Guarda una copia de vez en cuando; las fotos no se incluyen.</p><div class="row" style="margin:10px 0 40px;flex-wrap:wrap"><button class="btn o" data-a="backup">Guardar copia</button><button class="btn o" data-a="restore">Recuperar</button><button class="btn o" data-a="csv">Excel (CSV)</button></div></div>`;
+  <div style="height:36px"></div></div>`;
+}
+function vMore() {
+  const d = info.expires, n = d ? gap(today(), d) : 0, row = (a, t, x) => `<button class="li" data-a="${a}"><span class="g"><b>${t}</b><span class="s">${x}</span></span></button>`;
+  return `<header class="band"><div class="wrap"><h1>Más</h1><div class="big">${plural(S.tickets.length, 'ticket', 'tickets')}</div><p>${S.tickets.length === 1 ? 'guardado' : 'guardados'} solo en este dispositivo</p></div></header>${demoBar()}<div class="wrap">
+  ${d ? `<h2>Caducidad de la app</h2><p>${n <= 0 ? 'Caduca hoy.' : `Funciona hasta el ${fd(d, { weekday: 'long', day: 'numeric', month: 'long' })}, ${n === 1 ? 'mañana' : 'dentro de ' + n + ' días'}.`} Antes de esa fecha, vuelve a instalar Cesta.ipa desde el ordenador <b>sin borrar la app</b> y no perderás nada.</p>${info.notify ? '<p class="s" style="margin-top:8px">Te avisaré el día antes.</p>' : '<p style="margin-top:12px"><button class="btn o" data-a="remind">Avisarme el día antes</button></p>'}` : ''}
+  <h2>Añadir tickets</h2>${row('manual', 'Escribir un ticket a mano', 'Si lo has perdido o no se lee')}${row('file', 'Abrir un ticket en PDF', 'Los tickets digitales que te llegan al correo o a la app de la tienda')}
+  <h2>Tus datos</h2>${row('budget', 'Límite mensual', S.budget ? eur(S.budget) + ' al mes' : 'Sin límite')}${row('csv', 'Exportar a Excel', 'Todos los productos en un archivo CSV')}${row('backup', 'Guardar copia de seguridad', S.copy ? 'Última: ' + fd(S.copy, { day: 'numeric', month: 'long' }) : 'Aún no has hecho ninguna; las fotos no se incluyen')}${row('restore', 'Recuperar una copia', 'Sustituye lo que hay ahora')}
+  <h2>Trucos</h2><p>Mantén pulsado el icono de Cesta para escanear sin abrir la app antes. También puedes compartir un PDF desde Correo o Archivos y elegir Cesta. Para dictar la lista, usa el micrófono del teclado.</p><p class="s" style="margin:26px 0 36px">Cesta 1.1</p></div>`;
 }
 const sumOf = a => r2(a.reduce((s, t) => s + t.total, 0));
 const shift = (p, n) => { if (p.length === 4) return String(+p + n); const d = new Date(+p.slice(0, 4), +p.slice(5) - 1 + n, 1); return iso(d).slice(0, 7); };
@@ -142,10 +183,11 @@ function vStats() {
   const now = today(), inP = p => S.tickets.filter(t => t.date.startsWith(p)), T = inP(per), tot = sumOf(T), prev = shift(per, -1), cur = now.startsWith(per);
   let P = inP(prev); if (cur) P = P.filter(t => per.length === 7 ? +t.date.slice(8) <= +now.slice(8) : t.date.slice(5) <= now.slice(5));
   const pt = sumOf(P), dif = tot - pt, title = mode === 'mes' ? cap(fd(per + '-01', { month: 'long', year: 'numeric' })) : per;
-  const head = `<header class="band"><div class="wrap"><div class="row sp"><h1>Estadísticas</h1><div class="seg" style="width:150px">${['mes', 'año'].map(x => `<button data-a="mode" data-v="${x}" aria-pressed="${mode === x}">${cap(x)}</button>`).join('')}</div></div>
+  const head = `<header class="band"><div class="wrap"><div class="row sp"><h1>Gastos</h1><div class="seg" style="width:150px">${['mes', 'año'].map(x => `<button data-a="mode" data-v="${x}" aria-pressed="${mode === x}">${cap(x)}</button>`).join('')}</div></div>
   <div class="row sp" style="margin:8px 0 4px"><button class="ar" data-a="per" data-v="-1" aria-label="Anterior">‹</button><b>${title}</b><button class="ar" data-a="per" data-v="1" aria-label="Siguiente" ${cur ? 'disabled' : ''}>›</button></div>
   <div class="big">${eur(tot)}</div><p>${pt ? `${eur(Math.abs(dif))} ${dif > 0 ? 'más' : 'menos'} que ${mode === 'mes' ? 'en ' + fd(prev + '-01', { month: 'long' }) : 'en ' + prev}${cur ? ' a estas alturas' : ''}` : 'Sin datos del periodo anterior para comparar'}</p>
   ${mode === 'mes' ? (S.budget ? `<div class="bud ${tot > S.budget ? 'over' : ''}"><i style="width:${Math.min(100, tot / S.budget * 100)}%"></i></div><div class="row sp"><span>${tot > S.budget ? 'Te has pasado ' + eur(tot - S.budget) : 'Quedan ' + eur(S.budget - tot)}</span><button class="lk" data-a="budget">Límite ${eur(S.budget)}</button></div>` : '<button class="lk" data-a="budget">Poner un límite mensual</button>') : ''}</div></header>${demoBar()}`;
+  const rise = basketRise(), dd = +now.slice(8), dim = new Date(+now.slice(0, 4), +now.slice(5, 7), 0).getDate(), proj = mode === 'mes' && cur && dd >= 7 && dd < dim - 1 && tot ? tot / dd * dim : 0;
   if (!S.tickets.length) return head + `<div class="wrap"><div class="empty"><h2>Sin tickets no hay cuentas</h2><p>Escanea el primero y aquí verás en qué se va el dinero.</p>${scanBtns('y')}${demoBtn()}</div></div>`;
 
   const months = mode === 'año' ? Array.from({ length: 12 }, (_, i) => per + '-' + pad(i + 1)) : Array.from({ length: 9 }, (_, i) => shift(now.slice(0, 7) < shift(per, 4) ? now.slice(0, 7) : shift(per, 4), i - 8));
@@ -160,6 +202,7 @@ function vStats() {
   const mvRow = x => `<button class="li" data-a="prod" data-k="${esc(x.p.key)}"><span class="g"><b>${esc(x.p.name)}</b><span class="s">${eur(x.b.price)} → ${eur(x.l.price)}${x.l.unit === 'ud' ? '' : '/' + x.l.unit} · ${esc(x.l.store)}</span></span><span class="pr ${x.d > 0 ? 'up' : 'dn'}">${x.d > 0 ? '▲' : '▼'} ${Math.abs(Math.round(x.d))} %</span></button>`;
   const ups = moves.filter(x => x.d > 0).slice(0, 6), dns = moves.filter(x => x.d < 0).reverse().slice(0, 4);
   return head + `<div class="wrap"><div class="kp"><div><b>${T.length}</b><span class="s">compras</span></div><div><b>${eur(T.length ? tot / T.length : 0)}</b><span class="s">por compra</span></div><div><b>${its.filter(i => i.total > 0).length}</b><span class="s">productos</span></div></div>
+  ${proj || rise ? `<div class="note">${[proj && `A este ritmo acabarás el mes en unos <b>${eur(proj)}</b>.`, rise && (Math.abs(rise.pct) < .5 ? `Los mismos productos te cuestan igual que hace ${plural(rise.months, 'mes', 'meses')}.` : `Los mismos productos te cuestan un <b>${dec(Math.abs(rise.pct), 1)} % ${rise.pct > 0 ? 'más' : 'menos'}</b> que hace ${plural(rise.months, 'mes', 'meses')} (${rise.n} comparados).`)].filter(Boolean).join(' ')}</div>` : ''}
   <h2>Gasto por mes</h2><div class="cols">${months.map((m, i) => `<button data-a="goM" data-v="${m}" class="${m === per || mode === 'año' && mv[i] === mx ? 'on' : ''}" aria-label="${fd(m + '-01', { month: 'long', year: 'numeric' })}: ${eur(mv[i])}"><em>${Math.round(mv[i])} €</em><i style="height:${mv[i] / mx * 118}px"></i>${fd(m + '-01', { month: 'short' }).slice(0, 3)}</button>`).join('')}</div>
   ${T.length ? `<h2>En qué se va</h2>${cats.map(([c, v]) => `<button class="hb ${c === catSel ? 'on' : ''}" data-a="cat" data-v="${esc(c)}" aria-pressed="${c === catSel}"><span class="row sp"><span>${esc(c)} <span class="s">${Math.round(v / ct * 100)} %</span></span><span class="pr">${eur(v)}</span></span><u><i style="width:${v / cats[0][1] * 100}%"></i></u></button>`).join('')}
   <h2>${catSel ? 'Lo que más gastas en ' + esc(catSel.toLowerCase()) : 'Productos en los que más gastas'}</h2>${top.map(([k, v]) => { const p = sel.get(k), n = its.filter(i => norm(i.name) === k).length; return `<button class="li" data-a="prod" data-k="${esc(k)}"><span class="g"><b>${esc(p.name)}</b><span class="s">${plural(n, 'vez', 'veces')}</span></span><span class="pr">${eur(v)}</span></button>`; }).join('')}
@@ -176,12 +219,13 @@ const bar = () => call('bar', { light: dlg.open && matchMedia('(prefers-color-sc
 matchMedia('(prefers-color-scheme:dark)').addEventListener('change', bar);
 const opts = (a, v) => a.map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('');
 
-const itRow = i => `<div class="it" data-raw="${esc(i.raw || '')}"><input class="nm" value="${esc(i.name)}" placeholder="Producto" aria-label="Producto" list="prods" autocomplete="off"><input class="n tt" value="${amt(i.total)}" inputmode="text" aria-label="Importe"><div class="l2"><input class="qy" value="${dec(i.qty, 3)}" inputmode="decimal" aria-label="Cantidad"><select class="un" aria-label="Unidad">${opts(['ud', 'kg', 'l'], i.unit)}</select><select class="ct" aria-label="Categoría">${opts(CATS, i.cat)}</select><button class="x" data-a="delI" aria-label="Quitar producto">×</button></div></div>`;
+const itSum = (q, u, c) => `${dec(q, 3)} ${u} · ${esc(c)}`;
+const itRow = (i, open) => `<div class="it ${open ? 'open' : ''}" data-raw="${esc(i.raw || '')}"><input class="nm" value="${esc(i.name)}" placeholder="Producto" aria-label="Producto" list="prods" autocomplete="off"><input class="n tt" value="${i.total ? amt(i.total) : ''}" placeholder="0,00" inputmode="${i.total < 0 ? 'text' : 'decimal'}" aria-label="Importe"><button class="more" data-a="more"><span>${itSum(i.qty, i.unit, i.cat)}</span><span class="lk">Cambiar</span></button><div class="l2"><input class="qy" value="${dec(i.qty, 3)}" inputmode="decimal" aria-label="Cantidad"><select class="un" aria-label="Unidad">${opts(['ud', 'kg', 'l'], i.unit)}</select><select class="ct" aria-label="Categoría">${opts(CATS, i.cat)}</select><button class="x" data-a="delI" aria-label="Quitar producto">×</button></div></div>`;
 function editor(d) {
   D = d;
   sheet(d.isNew ? 'Revisa el ticket' : 'Ticket', `${d.warn ? `<div class="note bad">${esc(d.warn)}</div>` : ''}
   <label>Tienda<input id="eS" value="${esc(d.store)}" list="stores" autocomplete="off"></label><div class="f2"><label>Fecha<input id="eD" type="date" value="${d.date}" max="${today()}"></label><label>Total pagado<input id="eT" inputmode="decimal" value="${d.total ? amt(d.total) : ''}"></label></div>
-  <div id="eN"></div><h2>Productos</h2><div id="eI">${d.items.map(itRow).join('')}</div><button class="lk" data-a="addI">Añadir producto</button>
+  <div id="eN"></div><h2>Productos</h2><div id="eI">${d.items.map(i => itRow(i, !i.name)).join('')}</div><button class="lk" data-a="addI">Añadir producto</button>
   ${d.photos?.length ? `<h2>Foto</h2><div class="row" style="flex-wrap:wrap">${d.photos.map((p, i) => `<button class="btn o" data-a="photo" data-v="${esc(p)}">Ver ${d.photos.length > 1 ? 'página ' + (i + 1) : 'ticket'}</button>`).join('')}</div>` : ''}
   ${d.isNew ? '' : '<p style="margin-top:28px"><button class="lk up" data-a="delT">Borrar ticket</button></p>'}`, '<button class="btn y w" data-a="saveT">Guardar ticket</button>', 'Cancelar');
   checkSum();
@@ -211,11 +255,13 @@ function fromScan(res) {
   editor({ isNew: true, store: p.store, date: p.date || today(), total: p.total, items, photos: res.photos || [], warn: w });
 }
 async function grab(cmd) {
+  if (D?.isNew && dlg.open) return toast('Guarda o cancela antes el ticket que tienes abierto');
   if (real) demoOff();
   if (!nat) return toast('El escáner funciona en el iPhone. Aquí puedes añadir tickets a mano.');
   try { const r = await call(cmd); $('#busy').classList.remove('on'); fromScan(r); }
   catch (e) { $('#busy').classList.remove('on'); toast('No se ha podido leer: ' + (e.message || e)); }
 }
+function stopShop() { shop = false; call('awake', { on: false }).catch(() => {}); }
 window.busy = on => $('#busy').classList.toggle('on', on);
 
 function prodSheet(k) {
@@ -234,9 +280,10 @@ function prodSheet(k) {
 
 function addText(txt) {
   const out = [];
+  if (/,/.test(txt)) txt = txt.replace(/ y (?=[^,]*$)/, ', ');   // al dictar: «leche, pan y huevos»
   for (let s of txt.split(/[\n;]|,(?!\d)/)) {
-    s = s.trim(); if (!s) continue; let qty = 1, unit = 'ud', m;
-    if (m = s.match(/^(\d+(?:[.,]\d+)?)\s*(kg|kilos?|g|gr|gramos|l|litros?|uds?|unidades|x)?\s+(?:de\s+)?(.+)$/i)) {
+    s = s.replace(/^\s*[-•*]\s*/, '').trim(); if (!s) continue; let qty = 1, unit = 'ud', m;
+    if (m = s.match(/^(\d+(?:[.,]\d+)?)\s*(kg|kilos?|g|gr|gramos|l|litros?|uds?|unidades|x|×)?\s+(?:de\s+)?(.+)$/i)) {
       qty = num(m[1]); const u = (m[2] || '').toLowerCase(); s = m[3];
       if (/^k/.test(u)) unit = 'kg'; else if (/^g/.test(u)) { unit = 'kg'; qty /= 1000; } else if (/^l/.test(u)) unit = 'l';
     } else if (m = s.match(/^(.+?)\s*x\s*(\d+)$/i)) { s = m[1]; qty = +m[2]; }
@@ -244,7 +291,7 @@ function addText(txt) {
     if (dup && dup.unit === unit) { dup.qty = r2(dup.qty + qty); continue; }
     out.push({ id: uid(), name, qty: qty || 1, unit, cat: match(name)?.cat || guess(name), note: '', done: false });
   }
-  S.list.push(...out); save(); draw();
+  S.list.push(...out); save(true); draw();
 }
 
 async function share(name, data) {
@@ -262,26 +309,37 @@ function demoOn() {
     for (const [name, p, qt, ev, unit = 'ud'] of base) if ((last[name] ?? 999) - d >= ev - 2) { last[name] = d; const pr = r2(p * f * (1 + (330 - d) / 330 * .06 + Math.round(rnd() * 2) * .015)), qty = unit === 'kg' ? r2(qt * (.8 + rnd() * .4)) : qt; items.push({ name, qty, unit, total: r2(pr * qty), cat: guess(name) }); }
     if (items.length) S.tickets.push({ id: 'd' + d, at: d, store, date: iso(dt), total: r2(items.reduce((s, i) => s + i.total, 0)), items, photos: [] });
   }
-  cache = null; addText('6 leche, 1 kg tomates, huevos, aceite oliva, servilletas'); S.list[2].done = true; tab = 'gasto'; per = today().slice(0, 7); mode = 'mes'; draw(); $('#main').scrollTop = 0;
+  cache = null; addText('6 leche, 1 kg tomates, huevos, aceite oliva, servilletas'); S.list[2].done = true; shop = false; tab = 'gasto'; per = today().slice(0, 7); mode = 'mes'; draw(); $('#main').scrollTop = 0;
 }
-function demoOff() { S = real; real = null; cache = null; $('#toast').classList.remove('on'); draw(); }
+function demoOff() { stopShop(); S = real; real = null; cache = null; $('#toast').hidePopover(); draw(); }
 
 // ---- Acciones ----
 const A = {
-  tab: v => { tab = v; draw(); $('#main').scrollTop = 0; }, undo: () => { $('#toast').classList.remove('on'); undoFn?.(); },
-  demo: demoOn, demoOff, scan: () => grab('scan'), pick: () => grab('pick'),
+  tab: v => { tab = v; draw(); $('#main').scrollTop = 0; }, undo: () => { $('#toast').hidePopover(); undoFn?.(); },
+  demo: demoOn, demoOff, scan: () => grab('scan'), pick: () => grab('pick'), file: () => grab('file'),
+  startShop: () => { shop = true; call('awake', { on: true }).catch(() => {}); draw(); $('#main').scrollTop = 0; },
+  endShop: () => { D = {}; sheet('Compra terminada', `<p style="margin-bottom:16px">Escanea el ticket ahora y se guardan los precios. Lo que hayas comprado se quita solo de la lista.</p><p><button class="btn y w" data-a="shopScan">Escanear el ticket</button></p><p style="margin-top:12px"><button class="btn o w" data-a="shopEnd">Quitar lo comprado y salir</button></p>`, '', 'Volver'); },
+  shopScan: () => { stopShop(); dlg.close(); D = null; draw(); return grab('scan'); },
+  shopEnd: () => { stopShop(); dlg.close(); D = null; if (S.list.some(l => l.done)) A.clearL(); else draw(); },
+  useT: (_, b) => { const t = S.tpl.find(x => x.id === b.dataset.id); mutate(`Añadida «${t.name}»`, () => { for (const i of t.items) if (!S.list.some(l => !l.done && norm(l.name) === norm(i.name))) S.list.push({ ...i, id: uid(), done: false }); }, true); $('#main').scrollTop = 0; },
+  delTpl: (_, b) => mutate('Lista guardada borrada', () => { S.tpl = S.tpl.filter(t => t.id !== b.dataset.id); }, true),
+  saveTpl: () => { D = {}; sheet('Guardar lista', `<label>Nombre<input id="tN" placeholder="Compra semanal" autocomplete="off"></label><p class="s" style="margin-top:10px">Podrás añadir estas ${S.list.length} cosas de golpe otro día.</p>`, '<button class="btn y w" data-a="saveTpl2">Guardar</button>', 'Cancelar'); $('#tN').focus(); },
+  saveTpl2: () => { const name = $('#tN').value.trim() || 'Compra semanal'; S.tpl = S.tpl.filter(t => norm(t.name) !== norm(name)).concat({ id: uid(), name, items: S.list.map(({ name, qty, unit, cat, note }) => ({ name, qty, unit, cat, note })) }); dlg.close(); D = null; save(true); draw(); toast('Lista guardada'); },
+  remind: async () => { info = { ...info, ...await call('remind') }; draw(); toast(info.notify ? 'Te avisaré el día antes' : 'Activa las notificaciones de Cesta en Ajustes'); },
+  step: v => { const e = $('#lQ'), u = $('#lU').value, k = u === 'ud' ? 1 : .25; e.value = dec(Math.max(k, (num(e.value) || 0) + v * k), 3); },
   close: () => { const d = D; D = null; dlg.close(); if (d?.isNew && d.photos?.length) call('delPhotos', { ids: d.photos }).catch(() => {}); },
   manual: () => editor({ isNew: true, store: '', date: today(), total: 0, items: [{ name: '', qty: 1, unit: 'ud', total: 0, cat: 'Otros' }] }),
-  check: (_, b) => { const l = S.list.find(x => x.id === b.dataset.id); l.done = !l.done; call('tap').catch(() => {}); save(); draw(); },
-  clearL: () => mutate('Comprados quitados', () => { S.list = S.list.filter(l => !l.done); }),
+  check: (_, b) => { const l = S.list.find(x => x.id === b.dataset.id); l.done = !l.done; call('tap').catch(() => {}); save(true); draw(); },
+  clearL: () => mutate('Comprados quitados', () => { S.list = S.list.filter(l => !l.done); }, true),
   addP: (_, b) => { addText(products().get(b.dataset.k).name.replace(/,/g, '.')); },
   addP2: () => { const p = products().get(D.prod); dlg.close(); S.list.push({ id: uid(), name: p.name, qty: 1, unit: p.buys[p.buys.length - 1].unit, cat: p.cat, note: '', done: false }); save(); draw(); toast('Añadido a la lista'); },
-  editL: (_, b) => { const l = S.list.find(x => x.id === b.dataset.id); D = { l: l.id }; sheet('Editar', `<label>Producto<input id="lN" value="${esc(l.name)}" list="prods" autocomplete="off"></label><div class="f2"><label>Cantidad<input id="lQ" inputmode="decimal" value="${dec(l.qty, 3)}"></label><label>Unidad<select id="lU">${opts(['ud', 'kg', 'l'], l.unit)}</select></label></div><label style="margin-top:12px">Categoría<select id="lC">${opts(CATS, l.cat)}</select></label><label style="margin-top:12px">Nota<input id="lO" value="${esc(l.note)}" placeholder="Marca, tamaño…"></label><p style="margin-top:24px"><button class="lk up" data-a="delL">Quitar de la lista</button></p>`, '<button class="btn y w" data-a="saveL">Guardar</button>', 'Cancelar'); },
-  saveL: () => { const l = S.list.find(x => x.id === D.l), n = $('#lN').value.trim(); if (l && n) Object.assign(l, { name: n, qty: num($('#lQ').value) || 1, unit: $('#lU').value, cat: $('#lC').value, note: $('#lO').value.trim() }); dlg.close(); save(); draw(); },
-  delL: () => { const id = D.l; dlg.close(); mutate('Quitado de la lista', () => { S.list = S.list.filter(l => l.id !== id); }); },
+  editL: (_, b) => { const l = S.list.find(x => x.id === b.dataset.id); D = { l: l.id }; sheet('Editar', `<label>Producto<input id="lN" value="${esc(l.name)}" list="prods" autocomplete="off"></label><div class="f2"><label>Cantidad<input id="lQ" inputmode="decimal" value="${dec(l.qty, 3)}"></label><label>Unidad<select id="lU">${opts(['ud', 'kg', 'l'], l.unit)}</select></label></div><div class="f2"><button class="btn o" data-a="step" data-v="-1" aria-label="Menos">−</button><button class="btn o" data-a="step" data-v="1" aria-label="Más">+</button></div><label style="margin-top:12px">Categoría<select id="lC">${opts(CATS, l.cat)}</select></label><label style="margin-top:12px">Nota<input id="lO" value="${esc(l.note)}" placeholder="Marca, tamaño…"></label><p style="margin-top:24px"><button class="lk up" data-a="delL">Quitar de la lista</button></p>`, '<button class="btn y w" data-a="saveL">Guardar</button>', 'Cancelar'); },
+  saveL: () => { const l = S.list.find(x => x.id === D.l), n = $('#lN').value.trim(); if (l && n) Object.assign(l, { name: n, qty: num($('#lQ').value) || 1, unit: $('#lU').value, cat: $('#lC').value, note: $('#lO').value.trim() }); dlg.close(); save(true); draw(); },
+  delL: () => { const id = D.l; dlg.close(); mutate('Quitado de la lista', () => { S.list = S.list.filter(l => l.id !== id); }, true); },
   shareL: () => share('', S.list.filter(l => !l.done).map(l => '- ' + (l.qty !== 1 || l.unit !== 'ud' ? dec(l.qty, 3) + (l.unit === 'ud' ? ' × ' : ' ' + l.unit + ' ') : '') + l.name + (l.note ? ` (${l.note})` : '')).join('\n')),
   openT: (_, b) => editor(structuredClone(S.tickets.find(t => t.id === b.dataset.id))), saveT: saveTicket,
-  addI: () => { $('#eI').insertAdjacentHTML('beforeend', itRow({ name: '', qty: 1, unit: 'ud', total: 0, cat: 'Otros' })); $('#eI .it:last-child .nm').focus(); },
+  more: (_, b) => b.closest('.it').classList.toggle('open'),
+  addI: () => { $('#eI').insertAdjacentHTML('beforeend', itRow({ name: '', qty: 1, unit: 'ud', total: 0, cat: 'Otros' }, true)); $('#eI .it:last-child .nm').focus(); },
   delI: (_, b) => { b.closest('.it').remove(); checkSum(); }, useSum: () => { $('#eT').value = amt(readItems().reduce((a, i) => a + i.total, 0)); checkSum(); },
   photo: v => call('photo', { id: v }).catch(() => toast('La foto ya no está en este dispositivo')),
   delT: () => { const { id, photos } = D; dlg.close(); mutate('Ticket borrado', () => { S.tickets = S.tickets.filter(t => t.id !== id); }); if (photos?.length && !real) setTimeout(() => { if (!S.tickets.some(t => t.id === id)) call('delPhotos', { ids: photos }).catch(() => {}); }, 9000); },
@@ -290,19 +348,21 @@ const A = {
   saveP: () => { const k = D.prod, n = $('#pN').value.trim(), c = $('#pC').value; if (!n) return; dlg.close(); mutate('Producto cambiado', () => { for (const t of S.tickets) for (const i of t.items) if (norm(i.name) === k || norm(i.name) === norm(n)) { if (i.raw) S.alias[norm(i.raw)] = [n, c]; i.name = n; i.cat = c; } }); },
   budget: () => { sheet('Límite mensual', `<label>Cuánto quieres gastar al mes como máximo<input id="bQ" inputmode="decimal" value="${S.budget ? dec(S.budget) : ''}" placeholder="300"></label><p class="s" style="margin-top:10px">Déjalo vacío para no tener límite.</p>`, '<button class="btn y w" data-a="saveB">Guardar</button>', 'Cancelar'); $('#bQ').focus(); },
   saveB: () => { S.budget = Math.max(0, num($('#bQ').value) || 0); dlg.close(); save(); draw(); },
-  backup: () => share(`cesta-copia-${today()}.json`, JSON.stringify(S)),
+  backup: async () => { await share(`cesta-copia-${today()}.json`, JSON.stringify(S)); if (!real) { S.copy = today(); save(true); draw(); } },
   csv: () => { const c = v => { let s = typeof v === 'number' ? dec(v, 3) : String(v ?? ''); if (typeof v !== 'number' && /^[=+\-@]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; }; share(`cesta-${today()}.csv`, '\ufeff' + [['Fecha', 'Tienda', 'Producto', 'Categoría', 'Cantidad', 'Unidad', 'Importe'], ...S.tickets.flatMap(t => t.items.map(i => [t.date, t.store, i.name, i.cat, i.qty, i.unit, i.total]))].map(r => r.map(c).join(';')).join('\r\n')); },
   restore: async () => { if (!nat) return toast('Disponible en el iPhone'); let s; try { const txt = await call('import'); if (!txt) return; s = checkState(JSON.parse(txt)); } catch (e) { return toast('Ese archivo no es una copia de Cesta'); } if (real) demoOff(); mutate(`Copia recuperada: ${plural(s.tickets.length, 'ticket', 'tickets')}`, () => { S = s; }); }
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) Promise.resolve(A[b.dataset.a]?.(b.dataset.v, b)).catch(x => toast(x.message || String(x))); });
 document.addEventListener('submit', e => { e.preventDefault(); const i = $('#add'); if (i.value.trim()) { const v = i.value; i.value = ''; addText(v); } });
-document.addEventListener('input', e => { if (e.target.id === 'q') { q = e.target.value; const s = e.target.selectionStart; draw(); $('#q').setSelectionRange(s, s); } else if (e.target.closest('#eI') || e.target.id === 'eT') checkSum(); });
-document.addEventListener('change', e => { if (e.target.matches('#eI .nm')) $('.ct', e.target.closest('.it')).value = guess(e.target.value); });
+document.addEventListener('input', e => { if (e.target.id === 'q') { q = e.target.value; clearTimeout(qT); qT = setTimeout(() => { const a = document.activeElement?.id === 'q', s = $('#q')?.selectionStart; draw(); if (a) $('#q').setSelectionRange(s, s); }, 120); } else if (e.target.closest('#eI') || e.target.id === 'eT') checkSum(); });
+document.addEventListener('change', e => { const it = e.target.closest?.('#eI .it'); if (it) queueMicrotask(() => $('.more span', it).textContent = `${dec(num($('.qy', it).value) || 1, 3)} ${$('.un', it).value} · ${$('.ct', it).value}`); if (e.target.matches('#eI .nm')) $('.ct', e.target.closest('.it')).value = guess(e.target.value); });
+document.addEventListener('paste', e => { const t = e.clipboardData?.getData('text') || ''; if (e.target.id === 'add' && t.includes('\n')) { e.preventDefault(); addText(t); } });
+let qT;
 dlg.addEventListener('close', bar);
 dlg.addEventListener('cancel', e => { e.preventDefault(); A.close(); });
 
 (async () => {
-  try { const t = nat ? await call('load') : localStorage.getItem('cesta'); if (t) S = checkState(JSON.parse(t)); ready = true; draw(); }
+  try { const t = nat ? await call('load') : localStorage.getItem('cesta'); if (t) S = checkState(JSON.parse(t)); ready = true; draw(); if (nat) { info = await call('info').catch(() => ({})) || {}; if (info.expires) draw(); } }
   catch (e) { // nunca se guarda encima de datos que no se han podido leer
     draw(); toast('No se han podido leer los datos. Cierra la app y vuelve a abrirla.');
   }

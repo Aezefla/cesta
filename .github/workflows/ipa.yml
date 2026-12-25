@@ -2,6 +2,7 @@ name: Crear IPA
 on:
   push:
   workflow_dispatch:
+concurrency: { group: ipa, cancel-in-progress: true }
 permissions:
   contents: read
 jobs:

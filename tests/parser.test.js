@@ -4,7 +4,7 @@ const cases = {
   mercadona: { rows: ['MERCADONA, S.A.  A-46103834', 'C/ COLON 12', '46004 VALENCIA', 'TELÉFONO: 960000000', '19/12/2026 19:32  OP: 123456', 'FACTURA SIMPLIFICADA: 2222-013-111111',
     'Descripción  P. Unit  Importe', '1 LECHE SEMI 1L  0,88', '6 AGUA MINERAL 1,5L  0,27  1,62', '1 PAN DE MOLDE  1 , 35', '1 PLATANO', '0,745 kg  1,99 €/kg  1,48', '2 YOGUR GRIEGO  1,50  3,00',
     'TOTAL (€)  8,33', 'TARJETA BANCARIA  8,33', 'IVA  BASE IMPONIBLE (€)  CUOTA (€)', '10%  7,57  0,76'],
-    store: 'Mercadona', date: '2026-12-19', total: 8.33, n: 5, has: [['Platano', .745, 'kg', 1.48], ['Agua mineral 1,5L', 6, 'ud', 1.62], ['Yogur griego', 2, 'ud', 3], ['Pan de molde', 1, 'ud', 1.35]] },
+    store: 'Mercadona', date: '2026-12-19', total: 8.33, n: 5, has: [['Plátano', .745, 'kg', 1.48], ['Agua mineral 1,5L', 6, 'ud', 1.62], ['Yogur griego', 2, 'ud', 3], ['Pan de molde', 1, 'ud', 1.35]] },
   lidl: { rows: ['LIDL SUPERMERCADOS S.A.U.', 'NIF A60195278', 'EUR', 'Leche entera  0,86 A', 'Tomate rama  1,12 B', '0,562 kg x 1,99 EUR/kg', 'Yogur natural  0,99 x  2  1,98 A', 'Queso curado  4,49 B', 'Promo Lidl Plus  -0,90', 'Total  7,55', 'Entregado  7,55', '20.12.26 11:04'],
     store: 'Lidl', date: '2026-12-20', total: 7.55, n: 4, has: [['Tomate rama', .562, 'kg', 1.12], ['Yogur natural', 2, 'ud', 1.98], ['Queso curado', 1, 'ud', 3.59]] },
   carrefour: { rows: ['CENTROS COMERCIALES CARREFOUR SA', 'CEBOLLA MALLA 1KG  1,29', 'CERVEZA LATA 33CL', '6 x ( 0,55 )  3,30', 'DETERGENTE  8,95', 'DTO. 2a UNIDAD  2,00-', '=====', '3 ARTICULOS TOTAL A PAGAR  11,54', 'TARJETA  11,54', '21/12/2026  18:20'],

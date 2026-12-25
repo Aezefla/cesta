@@ -1,5 +1,7 @@
 import UIKit
 import Vision
+import PDFKit
+import UserNotifications
 
 /// Guarda los datos en un archivo y las fotos de los tickets en una carpeta, todo dentro del iPhone.
 final class Store {
@@ -26,7 +28,23 @@ final class Store {
         throw NSError(domain: "Cesta", code: 1, userInfo: [NSLocalizedDescriptionKey: "el archivo de datos está dañado"])
     }
 
-    func save(_ text: String) throws {
+    private let queue = DispatchQueue(label: "guardar", qos: .userInitiated)
+
+    /// Guarda en segundo plano y en orden; pide tiempo a iOS por si se cierra la app justo en ese momento.
+    func save(_ text: String, done: @escaping (String?) -> Void) {
+        let task = UIApplication.shared.beginBackgroundTask()
+        queue.async {
+            var failure: String?
+            do { try self.write(text) } catch { failure = error.localizedDescription }
+            let message = failure
+            DispatchQueue.main.async {
+                done(message)
+                UIApplication.shared.endBackgroundTask(task)
+            }
+        }
+    }
+
+    private func write(_ text: String) throws {
         let data = Data(text.utf8)
         _ = try JSONSerialization.jsonObject(with: data)
         if let old = valid(main) { try? Data(old.utf8).write(to: backup, options: .atomic) }
@@ -99,5 +117,59 @@ extension UIImage {
         format.scale = 1
         format.opaque = true
         return UIGraphicsImageRenderer(size: target, format: format).image { _ in draw(in: CGRect(origin: .zero, size: target)) }
+    }
+}
+
+extension PDFPage {
+    /// Convierte la página en imagen con letra nítida, aunque sea un ticket muy largo.
+    func ticketImage() -> UIImage {
+        let box = bounds(for: .cropBox)
+        let k = 1600 / max(1, min(box.width, box.height))
+        let limit = 9000 / max(1, max(box.width, box.height))
+        let size = CGSize(width: box.width * min(k, limit), height: box.height * min(k, limit))
+        return thumbnail(of: rotation % 180 == 0 ? size : CGSize(width: size.height, height: size.width), for: .cropBox)
+    }
+}
+
+/// Las apps instaladas con un Apple ID gratuito caducan: lee la fecha y puede avisar el día antes.
+enum Expiry {
+    static let date: Date? = {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url),
+              let start = data.range(of: Data("<?xml".utf8)), let end = data.range(of: Data("</plist>".utf8)),
+              start.lowerBound < end.upperBound,
+              let plist = try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<end.upperBound], format: nil) as? [String: Any]
+        else { return nil }
+        return plist["ExpirationDate"] as? Date
+    }()
+
+    /// Fecha local de caducidad y si el aviso está activo. Al reinstalar, el aviso se mueve a la fecha nueva.
+    static func info(_ done: @escaping ([String: Any]) -> Void) {
+        guard let date else { return done([:]) }
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let on = settings.authorizationStatus == .authorized
+            if on { schedule(date) }
+            let format = DateFormatter()
+            format.locale = Locale(identifier: "en_US_POSIX")
+            format.dateFormat = "yyyy-MM-dd"
+            let text = format.string(from: date)
+            DispatchQueue.main.async { done(["expires": text, "notify": on]) }
+        }
+    }
+
+    static func askAndSchedule(_ done: @escaping ([String: Any]) -> Void) {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in info(done) }
+    }
+
+    private static func schedule(_ date: Date) {
+        let wait = date.addingTimeInterval(-86_400).timeIntervalSinceNow
+        guard wait > 0 else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Cesta caduca mañana"
+        content.body = "Vuelve a instalar Cesta.ipa desde el ordenador sin borrar la app. Tus tickets se conservan."
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(
+            identifier: "caducidad", content: content,
+            trigger: UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false)))
     }
 }

@@ -15,7 +15,7 @@ h1,h2,h3,p{margin:0}h1,h2,.big,.pr{font-family:BC,"Arial Narrow",sans-serif;line
 h2{font-size:24px;font-weight:700;margin:30px 0 8px}
 button,input,select{font:inherit;color:inherit}input,select{-webkit-user-select:text;user-select:text}
 button{background:none;border:0;padding:0;min-height:44px;cursor:pointer;text-align:inherit}
-:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+:focus,:focus-visible{outline:none}
 input,select{width:100%;height:44px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);padding:0 12px;font-size:16px;appearance:none;-webkit-appearance:none}
 main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .wrap{max-width:820px;margin:auto;padding-inline:16px}
@@ -57,19 +57,24 @@ label{display:block;font-size:14px;color:var(--soft)}label input,label select{ma
 .f2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
 .it{padding:12px 0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr) 92px;gap:8px}.it .l2{grid-column:1/-1;display:grid;grid-template-columns:64px 66px minmax(0,1fr) 44px;gap:8px}.it .n{text-align:right}
 .it input,.it select{padding:0 10px}.x{font-size:24px;text-align:center;color:var(--soft)}
-.note{padding:12px 14px;border-radius:12px;background:var(--fill);margin:12px 0;font-size:15px}.note.bad{box-shadow:inset 0 0 0 1.5px var(--red)}
-#toast{position:fixed;left:16px;right:16px;bottom:calc(var(--bot) + 76px);max-width:480px;margin:auto;background:light-dark(#15130c,#f4f1e6);color:light-dark(#fff,#15130c);border-radius:12px;padding:4px 16px;min-height:48px;display:none;align-items:center;gap:14px;z-index:9}#toast.on{display:flex}#toast span{flex:1}
+.note{padding:12px 14px;border-radius:12px;background:var(--fill);margin:12px 0;font-size:15px}.note.bad{background:light-dark(#fff0a8,#4a3f0c)}
+#toast{position:fixed;top:auto;left:16px;right:16px;bottom:calc(var(--bot) + 80px);width:auto;height:auto;border:0;max-width:480px;margin:auto;background:light-dark(#15130c,#f4f1e6);color:light-dark(#fff,#15130c);border-radius:12px;padding:4px 16px;min-height:48px;display:none;align-items:center;gap:14px;z-index:9}#toast:popover-open{display:flex}#toast span{flex:1}
 #busy{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;place-items:center;z-index:20;color:#fff;font-weight:600}#busy.on{display:grid}
 .demo{background:var(--ink);color:var(--bg);font-size:14px;padding:0 16px;display:flex;justify-content:space-between;align-items:center}
 .demo+.wrap{padding-top:4px}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.it .l2{display:none!important}.it.open .l2{display:grid!important}.it.open .more{display:none}.more{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;font-size:14px;color:var(--soft);min-height:36px;padding:0 2px}
+nav .cam{align-self:center;padding:4px 0}.cam i{display:grid;place-items:center;width:60px;height:48px;border-radius:16px;background:var(--y);color:var(--on)}nav .cam svg{fill:none!important;stroke:#15130c;stroke-width:2.6}
+.stick{position:sticky;top:0;z-index:2}.shop .li{min-height:66px}.shop .li b{font-size:19px}.shop .ck i{width:32px;height:32px}
+.how{padding-left:26px;margin:0}.how li{padding:8px 0 8px 6px;color:var(--soft)}.how li::marker{font:700 22px BC,sans-serif;color:var(--ink)}.how b{display:block;color:var(--ink)}.how+p{margin:14px 0}
+button.demo{width:100%}input::-webkit-date-and-time-value{text-align:left}
 </style>
 </head>
 <body>
 <main id="main"></main>
 <nav id="nav" aria-label="Secciones"></nav>
 <dialog id="dlg"></dialog>
-<div id="toast" role="status"></div>
+<div id="toast" popover="manual" role="status"></div>
 <div id="busy" role="alert">Leyendo el ticket…</div>
 <datalist id="stores"></datalist><datalist id="prods"></datalist>
 <script src="parser.js"></script>

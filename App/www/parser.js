@@ -63,12 +63,14 @@
   const SKIP = /\b(sub ?total|descripcion|importe|p unit|pvp|tarjeta|efectivo|entregado|cambio|factura|telefono|tel|tlf|nif|cif|ticket|articulos vendidos|le atendio|caja|cajero|operacion|op)\b/;
   const DISC = /\b(dto|dtos|desc|descuento|promo|promocion|ahorro|cupon|oferta|vale|lidl plus|2a unidad|segunda unidad)\b/;
 
+  // Los tickets vienen en mayúsculas y sin tildes
+  const ACC = Object.fromEntries('plátano plátanos jamón salmón café azúcar melón limón champú atún calabacín brócoli jabón melocotón lejía pañales champiñón champiñones maíz piña piñas sandía orégano pimentón bebé salchichón calabacines turrón mazapán ecológico ecológica líquido higiénico plástico atún salmón galleguín cápsulas hélices'.split(' ').map(w => [w.normalize('NFD').replace(/[\u0300-\u036f]/g, ''), w]));
   function pretty(s) {
     s = s.replace(/^[^\p{L}\d]+|[^\p{L}\d%).]+$/gu, '').replace(/\s+/g, ' ').trim();
     const letters = s.replace(/[^\p{L}]/gu, '');
     if (letters && letters === letters.toUpperCase()) {
       s = s.toLowerCase().replace(/(\d)\s?(l|cl|ml|g|gr|kg)\b/g, (_, a, b) => a + (b === 'l' ? 'L' : b));
-      s = s.replace(/\p{L}/u, c => c.toUpperCase());
+      s = s.replace(/[a-zñ]+/g, w => ACC[w] || w).replace(/\p{L}/u, c => c.toUpperCase());
     }
     return s;
   }

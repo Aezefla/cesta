@@ -5,6 +5,8 @@ import VisionKit
 import PhotosUI
 import QuickLook
 import UniformTypeIdentifiers
+import PDFKit
+import UserNotifications
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -21,8 +23,20 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
         window = UIWindow(windowScene: scene)
-        window?.rootViewController = MainController()
+        let main = MainController()
+        window?.rootViewController = main
         window?.makeKeyAndVisible()
+        if let item = options.shortcutItem { main.start(shortcut: item.type) }
+        if let url = options.urlContexts.first?.url { main.start(opening: url) }
+    }
+    private var main: MainController? { window?.rootViewController as? MainController }
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        if let url = contexts.first?.url { main?.start(opening: url) }
+    }
+    func windowScene(_ windowScene: UIWindowScene, performActionFor item: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        main?.start(shortcut: item.type)
+        completionHandler(true)
     }
 }
 
@@ -35,6 +49,9 @@ final class MainController: UIViewController {
     private var waiting: Reply?          // respuesta pendiente del escáner, las fotos o el selector de archivos
     private var previewURL: URL?
     private let store = Store()
+    private var pageReady = false
+    private var pendingScript: String?   // lo que hay que hacer en cuanto cargue la interfaz
+    private var openedURL: URL?
 
     override var preferredStatusBarStyle: UIStatusBarStyle { lightBar ? .lightContent : .darkContent }
 
@@ -59,6 +76,25 @@ final class MainController: UIViewController {
         web.loadFileURL(folder.appendingPathComponent("index.html"), allowingReadAccessTo: folder)
     }
 
+    // MARK: Entrar desde el icono o desde otra app
+
+    func start(shortcut: String) { run(shortcut == "scan" ? "grab('scan')" : "A.tab('lista')") }
+    func start(opening url: URL) {
+        openedURL = url
+        run("grab('opened')")
+    }
+    private func run(_ script: String) {
+        guard pageReady else { pendingScript = script; return }
+        web.evaluateJavaScript(script + ";0", completionHandler: nil)
+    }
+
+    /// Muestra una pantalla del sistema, cerrando antes la que hubiera.
+    private func show(_ controller: UIViewController) {
+        if let open = presentedViewController {
+            open.dismiss(animated: false) { self.present(controller, animated: true) }
+        } else { present(controller, animated: true) }
+    }
+
     // MARK: Leer tickets
 
     private func answer(_ value: Any?, _ error: String? = nil) {
@@ -75,7 +111,7 @@ final class MainController: UIViewController {
         waiting = reply
         let camera = VNDocumentCameraViewController()
         camera.delegate = self
-        present(camera, animated: true)
+        show(camera)
     }
 
     private func pick(_ reply: @escaping Reply) {
@@ -87,7 +123,7 @@ final class MainController: UIViewController {
         config.selection = .ordered
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = self
-        present(picker, animated: true)
+        show(picker)
     }
 
     func read(_ images: [UIImage]) {
@@ -136,12 +172,12 @@ final class MainController: UIViewController {
         reply(true, nil)
     }
 
-    private func importFile(_ reply: @escaping Reply) {
+    private func importFile(_ types: [UTType], _ reply: @escaping Reply) {
         answer(nil)
         waiting = reply
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json], asCopy: true)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
         picker.delegate = self
-        present(picker, animated: true)
+        show(picker)
     }
 
     private func showPhoto(_ id: String, _ reply: @escaping Reply) {
@@ -167,13 +203,23 @@ extension MainController: WKScriptMessageHandlerWithReply {
         case "load":
             do { reply(try store.load() ?? NSNull(), nil) } catch { reply(nil, error.localizedDescription) }
         case "save":
-            do { try store.save(args["data"] as? String ?? ""); reply(true, nil) } catch { reply(nil, error.localizedDescription) }
+            store.save(args["data"] as? String ?? "") { error in reply(error == nil ? true : nil, error) }
         case "scan": scan(reply)
         case "pick": pick(reply)
         case "photo": showPhoto(args["id"] as? String ?? "", reply)
         case "delPhotos": store.deletePhotos(args["ids"] as? [String] ?? []); reply(true, nil)
         case "share": share(args, reply)
-        case "import": importFile(reply)
+        case "import": importFile([.json], reply)
+        case "file": importFile([.pdf, .image], reply)
+        case "opened":
+            guard let url = openedURL else { return reply(nil, nil) }
+            openedURL = nil
+            answer(nil)
+            waiting = reply
+            readFile(url)
+        case "awake": UIApplication.shared.isIdleTimerDisabled = args["on"] as? Bool ?? false; reply(true, nil)
+        case "info": Expiry.info { reply($0, nil) }
+        case "remind": Expiry.askAndSchedule { reply($0, nil) }
         case "tap": UISelectionFeedbackGenerator().selectionChanged(); reply(true, nil)
         case "bar":
             lightBar = args["light"] as? Bool ?? false
@@ -186,9 +232,14 @@ extension MainController: WKScriptMessageHandlerWithReply {
 
 extension MainController: WKNavigationDelegate {
     // iOS puede cerrar la vista web por falta de memoria: se vuelve a cargar con lo guardado.
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { loadPage() }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { pageReady = false; loadPage() }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        pageReady = true
+        if let script = pendingScript {
+            pendingScript = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.run(script) }
+        }
         #if DEBUG
         runTestArguments()
         #endif
@@ -201,7 +252,8 @@ extension MainController: WKNavigationDelegate {
         if args.contains("-demo") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.web.evaluateJavaScript("demoOn()", completionHandler: nil) }
         }
-        if let i = args.firstIndex(of: "-ticket"), i + 1 < args.count, let image = UIImage(contentsOfFile: args[i + 1]) {
+        if let i = args.firstIndex(of: "-ticket"), i + 1 < args.count {
+            let path = args[i + 1]
             waiting = { value, error in
                 let json = (value.flatMap { try? JSONSerialization.data(withJSONObject: $0) }).flatMap { String(data: $0, encoding: .utf8) } ?? "null"
                 self.web.evaluateJavaScript("busy(false);fromScan(\(json));JSON.stringify({store:$('#eS').value,date:$('#eD').value,total:$('#eT').value,items:readItems()})") { out, err in
@@ -210,7 +262,7 @@ extension MainController: WKNavigationDelegate {
                     try? Data(text.utf8).write(to: url)
                 }
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.read([image]) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.readFile(URL(fileURLWithPath: path)) }
         }
     }
     #endif
@@ -254,8 +306,27 @@ extension MainController: PHPickerViewControllerDelegate {
 extension MainController: UIDocumentPickerDelegate {
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard let url = urls.first else { return answer(nil) }
+        if url.pathExtension.lowercased() != "json" {
+            controller.dismiss(animated: true)
+            return readFile(url)
+        }
         do { answer(try String(contentsOf: url, encoding: .utf8)) } catch { answer(nil, error.localizedDescription) }
     }
+    /// Lee un PDF o una imagen que llega como archivo.
+    func readFile(_ url: URL) {
+        let secured = url.startAccessingSecurityScopedResource()
+        defer {
+            if secured { url.stopAccessingSecurityScopedResource() }
+            if url.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: url) }
+        }
+        if let pdf = PDFDocument(url: url) {
+            guard !pdf.isLocked else { return answer(nil, "el PDF tiene contraseña") }
+            read((0..<min(pdf.pageCount, 8)).compactMap { pdf.page(at: $0)?.ticketImage() })
+        } else if let data = try? Data(contentsOf: url), let image = UIImage(data: data) {
+            read([image])
+        } else { answer(nil, "ese archivo no es un ticket en PDF ni una imagen") }
+    }
+
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { answer(nil) }
 }
 

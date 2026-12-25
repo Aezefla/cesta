@@ -13,3 +13,6 @@ xcrun simctl launch --terminate-running-process "$id" $app -demo; sleep 8; xcrun
 xcrun simctl launch --terminate-running-process "$id" $app -ticket "$PWD/tests/ticket.jpg"; sleep 40
 xcrun simctl io "$id" screenshot capturas/3-ticket.png
 cp "$(xcrun simctl get_app_container "$id" $app data)/Documents/prueba.json" capturas/ && cat capturas/prueba.json
+xcrun simctl launch --terminate-running-process "$id" $app -ticket "$PWD/tests/ticket.pdf"; sleep 30
+cp "$(xcrun simctl get_app_container "$id" $app data)/Documents/prueba.json" capturas/prueba-pdf.json && cat capturas/prueba-pdf.json
+xcrun simctl io "$id" screenshot capturas/4-pdf.png
