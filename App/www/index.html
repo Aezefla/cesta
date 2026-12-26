@@ -78,6 +78,8 @@ input::placeholder{color:var(--soft);opacity:1}
 .cols.wd{height:150px}.cols.wd>div{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;font-size:13px;color:var(--soft)}.cols.wd em{visibility:visible}
 .mini{display:flex;flex-wrap:wrap;gap:0 14px;font-size:14px;margin-top:6px}.mini button,.mini span{display:inline-flex;align-items:center;gap:6px;min-height:36px}.mini .dash{height:0;width:18px;border-radius:0;border-top:2px dashed var(--soft)}.pace{display:block;max-width:100%}
 .champ{display:flex;align-items:center;gap:12px;width:100%;padding:8px 0;border-bottom:1px solid var(--line)}.champ .mo{width:92px;flex:none}.champ u{display:block;height:9px;background:var(--fill);border-radius:4px;margin-top:4px;overflow:hidden}.champ u i{display:block;height:100%}
+/* La hora y la batería siempre se leen sobre amarillo, también al bajar */
+body::before{content:"";position:fixed;inset:0 0 auto;height:var(--top);background:var(--y);z-index:3}
 </style>
 </head>
 <body>
