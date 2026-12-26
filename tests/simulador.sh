@@ -10,6 +10,9 @@ xcrun simctl install "$id" build-sim/Build/Products/Debug-iphonesimulator/Cesta.
 app=com.aezefla.cesta
 xcrun simctl launch "$id" $app; sleep 12; xcrun simctl io "$id" screenshot capturas/1-inicio.png
 xcrun simctl launch --terminate-running-process "$id" $app -demo; sleep 8; xcrun simctl io "$id" screenshot capturas/2-ejemplo.png
+xcrun simctl ui "$id" appearance dark
+xcrun simctl launch --terminate-running-process "$id" $app; sleep 6; xcrun simctl io "$id" screenshot capturas/2b-oscuro.png
+xcrun simctl launch --terminate-running-process "$id" $app -demo -graficos; sleep 8; xcrun simctl io "$id" screenshot capturas/2c-graficos.png
 xcrun simctl launch --terminate-running-process "$id" $app -ticket "$PWD/tests/ticket.jpg"; sleep 40
 xcrun simctl io "$id" screenshot capturas/3-ticket.png
 cp "$(xcrun simctl get_app_container "$id" $app data)/Documents/prueba.json" capturas/ && cat capturas/prueba.json

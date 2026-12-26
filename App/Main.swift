@@ -250,7 +250,7 @@ extension MainController: WKNavigationDelegate {
     private func runTestArguments() {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-demo") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.web.evaluateJavaScript("demoOn()", completionHandler: nil) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.web.evaluateJavaScript(args.contains("-graficos") ? "demoOn();document.querySelector('.donut').scrollIntoView();0" : "demoOn();0", completionHandler: nil) }
         }
         if let i = args.firstIndex(of: "-ticket"), i + 1 < args.count {
             let path = args[i + 1]
