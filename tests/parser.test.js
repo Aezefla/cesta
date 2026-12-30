@@ -12,6 +12,8 @@ const cases = {
   ocrMalo: { rows: ['Frutas Paco', '3/12/2026', 'MANZANA GOLDEN  O,95', 'PERA CONFERENCIA  1.2O', '2 x 0,60', 'TOTAL', '2,15 €'],
     store: 'Frutas Paco', date: '2026-12-03', total: 2.15, n: 2, has: [['Pera conferencia', 2, 'ud', 1.2]] },
   sinTotal: { rows: ['ALDI', 'Pan  1,00', 'Huevos L 12  2,79', 'Tarjeta  3,79'], store: 'Aldi', date: null, total: 3.79, n: 2, has: [['Huevos L 12', 1, 'ud', 2.79]] },
+  lidlOfertas: { rows: ['LIDL SUPERMERCADOS S.A.U.', 'Pechuga pavo  1,99 B', 'Desc. Lidl Plus  -0,40', 'Uva blanca  2,78 A', '0,930 kg x 2,99 EUR/kg', 'Promo Lidl Plus  -0,56', 'Yogur griego  1,29 x 2  2,58 B', 'DTO. 20%  -0,52', 'Cupón Lidl Plus  -1,00', 'Total  4,87', '23/12/2026 18:01'],
+    store: 'Lidl', date: '2026-12-23', total: 4.87, n: 4, has: [['Pechuga pavo', 1, 'ud', 1.59, .4], ['Uva blanca', .93, 'kg', 2.22, .56], ['Yogur griego', 2, 'ud', 2.06, .52]] },
   vacio: { rows: [], store: '', date: null, total: 0, n: 0, has: [] }
 };
 for (const [k, c] of Object.entries(cases)) {
@@ -19,7 +21,7 @@ for (const [k, c] of Object.entries(cases)) {
   try {
     assert.equal(r.store, c.store); assert.equal(r.date, c.date); assert.equal(r.total, c.total); assert.equal(r.items.length, c.n);
     if (r.items.length) assert.equal(r.sum, c.total);
-    for (const [n, q, u, t] of c.has) { const i = r.items.find(i => i.name === n); assert(i, 'falta ' + n); assert.deepEqual([i.qty, i.unit, i.total], [q, u, t], n); }
+    for (const [n, q, u, t, off] of c.has) { const i = r.items.find(i => i.name === n); assert(i, 'falta ' + n); assert.deepEqual([i.qty, i.unit, i.total], [q, u, t], n); if (off) assert.equal(i.off, off, n); }
     console.log('ok  ', k);
   } catch (e) { console.log('FALLO', k, e.message, JSON.stringify({ ...r, rows: undefined }, null, 1)); process.exitCode = 1; }
 }

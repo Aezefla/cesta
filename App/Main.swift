@@ -154,6 +154,21 @@ final class MainController: UIViewController {
         }
     }
 
+    /// Vuelve a leer las fotos ya guardadas de un ticket, sin crear otras nuevas.
+    private func reread(_ ids: [String], _ reply: @escaping Reply) {
+        let urls = ids.map { store.photoURL($0) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            var pages: [[[String: Any]]] = []
+            for url in urls {
+                autoreleasepool {
+                    if let image = UIImage(contentsOfFile: url.path), let lines = try? TextReader.read(image) { pages.append(lines) }
+                }
+            }
+            let result: [String: Any] = ["pages": pages]
+            DispatchQueue.main.async { reply(result, nil) }
+        }
+    }
+
     // MARK: Compartir y abrir
 
     private func share(_ args: [String: Any], _ reply: @escaping Reply) {
@@ -208,6 +223,7 @@ extension MainController: WKScriptMessageHandlerWithReply {
         case "pick": pick(reply)
         case "photo": showPhoto(args["id"] as? String ?? "", reply)
         case "delPhotos": store.deletePhotos(args["ids"] as? [String] ?? []); reply(true, nil)
+        case "reread": reread(args["ids"] as? [String] ?? [], reply)
         case "share": share(args, reply)
         case "import": importFile([.json], reply)
         case "file": importFile([.pdf, .image], reply)

@@ -20,7 +20,7 @@ jobs:
           x=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
           [ -z "$x" ] || sudo xcode-select -s "$x"
       - name: Probar el lector de tickets
-        run: node tests/parser.test.js
+        run: node tests/parser.test.js && node tests/prices.test.js
       - name: Generar el proyecto
         run: |
           xcodebuild -version

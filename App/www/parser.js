@@ -126,7 +126,7 @@
 
       const w = row.match(WEIGHT), x = !w && row.match(MULT), l = !w && !x && row.match(TLUM);
       const hit = w && w[3] ? w : x || l;
-      if (hit) {
+      if (hit && !(price < 0) && !/^(dto|desc|cupon|ahorro|promo|vale)/.test(n)) {
         const unit = w ? 'kg' : 'ud';
         const qty = w ? num(w[1]) : +(x ? x[1] : l[2]), up = num(w ? w[3] : x ? x[2] : l[1]);
         const before = row.slice(0, hit.index).trim(), after = row.slice(hit.index + hit[0].length);
@@ -137,7 +137,7 @@
         if (qty > 0) {
           if (hasName) { push(before.replace(/^\d{1,2}\s+(?=\p{L})/u, ''), qty, unit, tot); pending = null; }
           else if (pending) { push(pending, qty, unit, tot); pending = null; }
-          else if (last && last.qty === 1 && Math.abs(last.total - qty * up) < .035) { last.qty = qty; last.unit = unit; last.lead = null; }
+          else if (last && last.qty === 1 && Math.abs(last.total + (last.off || 0) - qty * up) < .035) { last.qty = qty; last.unit = unit; last.lead = null; }
           else if (last && last.qty === 1 && Math.abs(last.total - up) < .005 && am) { last.qty = qty; last.total = tot; }
           continue;
         }
