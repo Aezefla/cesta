@@ -221,8 +221,9 @@ const bar = () => call('bar', { light: dlg.open && matchMedia('(prefers-color-sc
 matchMedia('(prefers-color-scheme:dark)').addEventListener('change', bar);
 const opts = (a, v) => a.map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('');
 
-const itSum = (q, u, c, o) => `${dec(q, 3)} ${u} · ${esc(c)}${o > 0 ? ` · oferta −${eur(o)}` : ''}`;
-const itRow = (i, open) => `<div class="it ${open ? 'open' : ''}" data-raw="${esc(i.raw || '')}" data-deal="${i.deal ?? ''}"><input class="nm" value="${esc(i.name)}" placeholder="Producto" aria-label="Producto" list="prods" autocomplete="off"><input class="n tt" value="${i.total ? amt(i.total) : ''}" placeholder="0,00" inputmode="${i.total < 0 ? 'text' : 'decimal'}" aria-label="Importe"><button class="more" data-a="more"><span>${itSum(i.qty, i.unit, i.cat, i.off)}</span><span class="lk">Cambiar</span></button><div class="l2"><input class="qy" value="${dec(i.qty, 3)}" inputmode="decimal" aria-label="Cantidad"><select class="un" aria-label="Unidad">${opts(['ud', 'kg', 'l'], i.unit)}</select><select class="ct" aria-label="Categoría">${opts(CATS, i.cat)}</select><button class="x" data-a="delI" aria-label="Quitar producto">×</button><label class="ofl">Descuento ya restado, si era oferta<input class="od" value="${i.off ? amt(i.off) : ''}" placeholder="0,00" inputmode="decimal"></label></div></div>`;
+const itSum = (i, hint) => `${dec(i.qty, 3)} ${i.unit} · ${esc(i.cat)}${i.off > 0 ? `<em>Original ${eur(i.total + i.off)}, descuento −${eur(i.off)}</em>` : i.total < 0 ? '<em>Descuento del ticket</em>' : i.deal ? '<em>En oferta</em>' : hint ? `<em class="q">Sueles pagarlo a ${hint}. ¿Era oferta?</em>` : ''}`;
+const usual = i => { if (i.off > 0 || i.deal != null || i.total <= 0) return ''; const p = products().get(norm(i.name)), b = p && [...p.buys].reverse().find(x => x.known && x.unit === i.unit && (!D?.store || x.store === D.store) && x.id !== D?.id); return b && i.total / i.qty < b.reg * .9 ? eur(b.reg) + (i.unit === 'ud' ? '' : '/' + i.unit) : ''; };
+const itRow = (i, open) => `<div class="it ${open ? 'open' : ''}" data-raw="${esc(i.raw || '')}" data-deal="${i.deal ?? ''}"><input class="nm" value="${esc(i.name)}" placeholder="Producto" aria-label="Producto" list="prods" autocomplete="off"><input class="n tt" value="${i.total ? amt(i.total) : ''}" placeholder="0,00" inputmode="${i.total < 0 ? 'text' : 'decimal'}" aria-label="Importe"><button class="more" data-a="more"><span>${itSum(i, usual(i))}</span><span class="lk">Cambiar</span></button><div class="l2"><input class="qy" value="${dec(i.qty, 3)}" inputmode="decimal" aria-label="Cantidad"><select class="un" aria-label="Unidad">${opts(['ud', 'kg', 'l'], i.unit)}</select><select class="ct" aria-label="Categoría">${opts(CATS, i.cat)}</select><button class="x" data-a="delI" aria-label="Quitar producto">×</button>${i.total < 0 ? '' : `<div class="ofl"><button class="tag ${i.off > 0 || i.deal ? 'on' : ''}" data-a="isOff" aria-pressed="${!!(i.off > 0 || i.deal)}">Con descuento</button><label>Precio original<input class="od" value="${i.off ? amt(i.total + i.off) : ''}" placeholder="0,00" inputmode="decimal"></label></div>`}</div></div>`;
 function editor(d) {
   D = d;
   sheet(d.isNew ? 'Revisa el ticket' : 'Ticket', `${d.warn ? `<div class="note bad">${esc(d.warn)}</div>` : ''}
@@ -232,10 +233,16 @@ function editor(d) {
   ${d.isNew ? '' : '<p style="margin-top:28px"><button class="lk up" data-a="delT">Borrar ticket</button></p>'}`, '<button class="btn y w" data-a="saveT">Guardar ticket</button>', 'Cancelar');
   checkSum();
 }
-const readItems = () => $$('#eI .it').map(r => ({ raw: r.dataset.raw, name: $('.nm', r).value.trim(), qty: num($('.qy', r).value) || 1, unit: $('.un', r).value, total: r2(num($('.tt', r).value) || 0), cat: $('.ct', r).value, ...(num($('.od', r).value) > 0 ? { off: r2(num($('.od', r).value)) } : {}), ...(r.dataset.deal ? { deal: r.dataset.deal === 'true' } : {}) })).filter(i => i.name && i.total);
+const readRow = r => {
+  const i = { raw: r.dataset.raw, name: $('.nm', r).value.trim(), qty: num($('.qy', r).value) || 1, unit: $('.un', r).value, total: r2(num($('.tt', r).value) || 0), cat: $('.ct', r).value }, on = !!$('.ofl .on', r), off = r2((num($('.od', r)?.value) || 0) - i.total);
+  if (on && i.total > 0 && off > 0) i.off = off; else if (on) i.deal = true; else if (r.dataset.deal === 'false') i.deal = false;
+  return i;
+};
+const readItems = () => $$('#eI .it').map(readRow).filter(i => i.name && i.total);
+const sumRow = r => { const i = readRow(r); $('.more span', r).innerHTML = itSum(i, usual(i)); };
 function checkSum() {
   const its = readItems(), sv = its.reduce((a, i) => a + (i.total < 0 ? -i.total : i.off || 0), 0), s = r2(its.reduce((a, i) => a + i.total, 0)), t = num($('#eT').value) || 0, ok = Math.abs(s - t) < .015;
-  $('#eN').innerHTML = `<div class="note ${ok ? '' : 'bad'}">${ok ? `Los productos suman ${eur(s)}, igual que el total.` : `Los productos suman ${eur(s)}${t ? ` y el total es ${eur(t)}: ${s < t ? 'faltan' : 'sobran'} ${eur(Math.abs(t - s))}. Revisa los importes.` : '.'} <button class="lk" data-a="useSum">Usar la suma como total</button>`}${sv > 0 ? ` <b>Has ahorrado ${eur(sv)} en ofertas.</b>` : ''}</div>`;
+  $('#eN').innerHTML = `<div class="note ${ok ? '' : 'bad'}">${ok ? `Los productos suman ${eur(s)}, igual que el total.` : `Los productos suman ${eur(s)}${t ? ` y el total es ${eur(t)}: ${s < t ? 'faltan' : 'sobran'} ${eur(Math.abs(t - s))}. Revisa los importes.` : '.'} <button class="lk" data-a="useSum">Usar la suma como total</button>`}${sv > 0 ? ` <b>Precio original ${eur(s + sv)}, descuentos −${eur(sv)}.</b>` : ''}</div>`;
 }
 async function saveTicket() {
   const items = readItems(), store = $('#eS').value.trim(), date = $('#eD').value, total = r2(num($('#eT').value) || items.reduce((a, i) => a + i.total, 0));
@@ -343,6 +350,7 @@ const A = {
   openT: (_, b) => editor(structuredClone(S.tickets.find(t => t.id === b.dataset.id))), saveT: saveTicket,
   more: (_, b) => b.closest('.it').classList.toggle('open'),
   addI: () => { $('#eI').insertAdjacentHTML('beforeend', itRow({ name: '', qty: 1, unit: 'ud', total: 0, cat: 'Otros' }, true)); $('#eI .it:last-child .nm').focus(); },
+  isOff: (_, b) => { const r = b.closest('.it'), on = !b.classList.contains('on'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); r.dataset.deal = on; if (!on) $('.od', r).value = ''; else if (!$('.od', r).value) $('.od', r).focus(); sumRow(r); checkSum(); },
   delI: (_, b) => { b.closest('.it').remove(); checkSum(); }, useSum: () => { $('#eT').value = amt(readItems().reduce((a, i) => a + i.total, 0)); checkSum(); },
   photo: v => call('photo', { id: v }).catch(() => toast('La foto ya no está en este dispositivo')),
   delT: () => { const { id, photos } = D; dlg.close(); mutate('Ticket borrado', () => { S.tickets = S.tickets.filter(t => t.id !== id); }); if (photos?.length && !real) setTimeout(() => { if (!S.tickets.some(t => t.id === id)) call('delPhotos', { ids: photos }).catch(() => {}); }, 9000); },
@@ -367,8 +375,8 @@ const A = {
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) Promise.resolve(A[b.dataset.a]?.(b.dataset.v, b)).catch(x => toast(x.message || String(x))); });
 document.addEventListener('submit', e => { e.preventDefault(); const i = $('#add'); if (i.value.trim()) { const v = i.value; i.value = ''; addText(v); } });
-document.addEventListener('input', e => { if (e.target.id === 'q') { q = e.target.value; clearTimeout(qT); qT = setTimeout(() => { const a = document.activeElement?.id === 'q', s = $('#q')?.selectionStart; draw(); if (a) $('#q').setSelectionRange(s, s); }, 120); } else if (e.target.closest('#eI') || e.target.id === 'eT') checkSum(); });
-document.addEventListener('change', e => { const it = e.target.closest?.('#eI .it'); if (it) queueMicrotask(() => $('.more span', it).innerHTML = itSum(num($('.qy', it).value) || 1, $('.un', it).value, $('.ct', it).value, num($('.od', it).value))); if (e.target.matches('#eI .nm')) $('.ct', e.target.closest('.it')).value = guess(e.target.value); });
+document.addEventListener('input', e => { if (e.target.matches?.('.od')) { const r = e.target.closest('.it'), t = $('.ofl .tag', r), on = num(e.target.value) > num($('.tt', r).value); if (on) { t.classList.add('on'); t.setAttribute('aria-pressed', true); } } if (e.target.id === 'q') { q = e.target.value; clearTimeout(qT); qT = setTimeout(() => { const a = document.activeElement?.id === 'q', s = $('#q')?.selectionStart; draw(); if (a) $('#q').setSelectionRange(s, s); }, 120); } else if (e.target.closest('#eI') || e.target.id === 'eT') checkSum(); });
+document.addEventListener('change', e => { const it = e.target.closest?.('#eI .it'); if (it) queueMicrotask(() => sumRow(it)); if (e.target.matches('#eI .nm')) $('.ct', e.target.closest('.it')).value = guess(e.target.value); });
 document.addEventListener('paste', e => { const t = e.clipboardData?.getData('text') || ''; if (e.target.id === 'add' && t.includes('\n')) { e.preventDefault(); addText(t); } });
 let qT;
 let rT; addEventListener('resize', () => { clearTimeout(rT); rT = setTimeout(() => { if (tab === 'gasto' && !dlg.open) draw(); }, 200); });
