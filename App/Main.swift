@@ -272,7 +272,7 @@ extension MainController: WKNavigationDelegate {
             let path = args[i + 1]
             waiting = { value, error in
                 let json = (value.flatMap { try? JSONSerialization.data(withJSONObject: $0) }).flatMap { String(data: $0, encoding: .utf8) } ?? "null"
-                self.web.evaluateJavaScript("busy(false);fromScan(\(json));JSON.stringify({store:$('#eS').value,date:$('#eD').value,total:$('#eT').value,items:readItems()})") { out, err in
+                self.web.evaluateJavaScript("busy(false);fromScan(\(json));JSON.stringify({store:$('#eS').value,date:$('#eD').value,total:$('#eT').value,items:readItems(),rows:window.lastRows})") { out, err in
                     let text = (out as? String) ?? "ERROR \(error ?? "") \(String(describing: err))"
                     let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("prueba.json")
                     try? Data(text.utf8).write(to: url)

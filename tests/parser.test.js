@@ -25,6 +25,12 @@ for (const [k, c] of Object.entries(cases)) {
     console.log('ok  ', k);
   } catch (e) { console.log('FALLO', k, e.message, JSON.stringify({ ...r, rows: undefined }, null, 1)); process.exitCode = 1; }
 }
+// La letra del IVA mal leída no puede hacer desaparecer un producto
+for (const fin of ['0,95 A', '0,95 Д', '0,95 4', '0,95 A.', '095 A', '0,95 €A', '0,95 -A', '0,95 *', '0,95€']) {
+  const r = T.parse(['LIDL', 'Pan  1,00 A', 'Leche entera  ' + fin, 'Total  1,95'], hoy);
+  if (r.sum !== 1.95 || r.items.length !== 2) { console.log('FALLO final', fin, JSON.stringify(r.items)); process.exitCode = 1; }
+}
+console.log('ok   letra del IVA');
 // Foto inclinada: las dos columnas siguen casando
 const s = .06, ch = []; ['Leche 0,88', 'Pan 1,35', 'Arroz 1,20', 'Aceite 6,45'].forEach((t, i) => { const [a, b] = t.split(' '), y = .1 + i * .035;
   ch.push({ t: a, x: .1, y: y + .1 * s, w: .2, h: .022, s }, { t: b, x: .8, y: y + .8 * s, w: .1, h: .022, s }); });

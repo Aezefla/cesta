@@ -50,10 +50,11 @@
     .replace(/(^|[^A-Za-z])[Oo](?=\s?[.,]\s?\d)/g, '$10')
     .replace(/(\d[.,])[Oo](?=\d|\b)/g, '$10').replace(/(\d[.,]\d)[Oo]\b/g, '$10')
     .replace(/(\d)\s?([.,])\s(\d{2,3})(?!\d)/g, '$1$2$3').replace(/(\d)\s([.,])(\d{2})(?!\d)/g, '$1$2$3')
+    .replace(/\s0(\d{2})(?=\s?[A-Z]?$)/, ' 0,$1')          // «095 A»: se perdió la coma
     .replace(/\s+/g, ' ').trim();
 
   const P = '(\\d{1,4}[.,]\\d{2})';
-  const END = new RegExp('(?:^|[^\\d.,:/])(-\\s?)?' + P + '\\s?(-)?\\s?(?:€|eur|e)?\\s?(?:[A-Z*]{1,2}|\\d{1,2}\\s?%)?$', 'i');
+  const END = new RegExp('(?:^|[^\\d.,:/])(-\\s?)?' + P + '\\s?(?:(-)(?!\\s?[a-z]))?\\s?(?:€|eur|e)?\\s?(?:(?!kg|k9|ml|cl|gr|lt|ud|l$|g$|x)[^\\d\\s]{1,2}|(?<=\\s)\\d|\\d{1,2}\\s?%)?\\.?$', 'i');   // detrás puede ir la letra del IVA, a menudo mal leída
   const WEIGHT = /(\d{1,3}[.,]\d{1,3})\s?(kg|kgs|k9)\b\.?\s*(?:[x*a]\s*)?(?:\(?\s*(\d{1,4}[.,]\d{2})\s*(?:€|eur|e|c)?\s*(?:\/\s?(?:kg|k9))?\)?)?/i;
   const MULT = /(?:^|\s)(\d{1,3})\s*(?:uds?|un|u)?\.?\s*[x*×]\s*\(?\s*(\d{1,4}[.,]\d{2})\s*(?:€|eur|e)?(?:\s*\/\s*ud?)?\s*\)?/i;
   const TLUM = /(?:^|\s)(\d{1,4}[.,]\d{2})\s*(?:€|eur)?\s*[x*×]\s*(\d{1,3})(?=\s|$)/i;

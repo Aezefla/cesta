@@ -171,7 +171,7 @@ function vMore() {
   <h2>Añadir tickets</h2>${row('manual', 'Escribir un ticket a mano', 'Si lo has perdido o no se lee')}${row('file', 'Abrir un ticket en PDF', 'Los tickets digitales que te llegan al correo o a la app de la tienda')}
   ${S.tickets.some(t => t.photos?.length && !t.items.some(i => i.off)) ? row('reread', 'Buscar ofertas en tickets ya guardados', 'Vuelve a leer sus fotos para recuperar los descuentos') : ''}
   <h2>Tus datos</h2>${row('budget', 'Límite mensual', S.budget ? eur(S.budget) + ' al mes' : 'Sin límite')}${row('csv', 'Exportar a Excel', 'Todos los productos en un archivo CSV')}${row('backup', 'Guardar copia de seguridad', S.copy ? 'Última: ' + fd(S.copy, { day: 'numeric', month: 'long' }) : 'Aún no has hecho ninguna; las fotos no se incluyen')}${row('restore', 'Recuperar una copia', 'Sustituye lo que hay ahora')}
-  <h2>Trucos</h2><p>Mantén pulsado el icono de Cesta para escanear sin abrir la app antes. También puedes compartir un PDF desde Correo o Archivos y elegir Cesta. Para dictar la lista, usa el micrófono del teclado.</p><p class="s" style="margin:26px 0 36px">Cesta 1.3</p></div>`;
+  <h2>Trucos</h2><p>Mantén pulsado el icono de Cesta para escanear sin abrir la app antes. También puedes compartir un PDF desde Correo o Archivos y elegir Cesta. Para dictar la lista, usa el micrófono del teclado.</p><p class="s" style="margin:26px 0 36px">Cesta 1.3.1</p></div>`;
 }
 const sumOf = a => r2(a.reduce((s, t) => s + t.total, 0));
 const shift = (p, n) => { if (p.length === 4) return String(+p + n); const d = new Date(+p.slice(0, 4), +p.slice(5) - 1 + n, 1); return iso(d).slice(0, 7); };
@@ -242,7 +242,7 @@ const readItems = () => $$('#eI .it').map(readRow).filter(i => i.name && i.total
 const sumRow = r => { const i = readRow(r); $('.more span', r).innerHTML = itSum(i, usual(i)); };
 function checkSum() {
   const its = readItems(), sv = its.reduce((a, i) => a + (i.total < 0 ? -i.total : i.off || 0), 0), s = r2(its.reduce((a, i) => a + i.total, 0)), t = num($('#eT').value) || 0, ok = Math.abs(s - t) < .015;
-  $('#eN').innerHTML = `<div class="note ${ok ? '' : 'bad'}">${ok ? `Los productos suman ${eur(s)}, igual que el total.` : `Los productos suman ${eur(s)}${t ? ` y el total es ${eur(t)}: ${s < t ? 'faltan' : 'sobran'} ${eur(Math.abs(t - s))}. Revisa los importes.` : '.'} <button class="lk" data-a="useSum">Usar la suma como total</button>`}${sv > 0 ? ` <b>Precio original ${eur(s + sv)}, descuentos −${eur(sv)}.</b>` : ''}</div>`;
+  $('#eN').innerHTML = `<div class="note ${ok ? '' : 'bad'}">${ok ? `Los productos suman ${eur(s)}, igual que el total.` : `Los productos suman ${eur(s)}${t ? ` y el total es ${eur(t)}: ${s < t ? 'faltan' : 'sobran'} ${eur(Math.abs(t - s))}. Revisa los importes.` : '.'} <button class="lk" data-a="useSum">Usar la suma como total</button>`}${sv > 0 ? `<br><b>Precio original ${eur(s + sv)}, descuentos −${eur(sv)}.</b>` : ''}</div>`;
 }
 async function saveTicket() {
   const items = readItems(), store = $('#eS').value.trim(), date = $('#eD').value, total = r2(num($('#eT').value) || items.reduce((a, i) => a + i.total, 0));
@@ -258,7 +258,8 @@ async function saveTicket() {
 }
 function fromScan(res) {
   if (!res || !res.pages) return;
-  const p = parse(joinPages(res.pages)), items = p.items.map(i => { const a = S.alias[norm(i.raw)], name = a ? a[0] : i.name; return { ...i, name, cat: a ? a[1] : guess(name) }; });
+  const p = parse(joinPages(res.pages)); window.lastRows = p.rows;   // filas leídas, para depurar
+  const items = p.items.map(i => { const a = S.alias[norm(i.raw)], name = a ? a[0] : i.name; return { ...i, name, cat: a ? a[1] : guess(name) }; });
   const dup = S.tickets.some(t => t.date === p.date && Math.abs(t.total - p.total) < .01);
   const w = [!items.length && 'No he podido leer los productos. Prueba con más luz y el ticket bien estirado, o añádelos a mano.', dup && 'Ya tienes un ticket con esta fecha y este total.', !p.date && 'No he encontrado la fecha: comprueba que sea la correcta.'].filter(Boolean).join(' ');
   editor({ isNew: true, store: p.store, date: p.date || today(), total: p.total, items, photos: res.photos || [], warn: w });
